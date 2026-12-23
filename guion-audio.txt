@@ -1,0 +1,13 @@
+Este es el resumen de tu buscador de fotos.
+
+Escribes lo que quieres encontrar y el programa te muestra las imágenes que más se parecen. Todo pasa en tu computadora.
+
+Funciona en tres pasos. Primero, prepara: recorre tu carpeta de imágenes, convierte cada una en una lista de quinientos doce números y lee el texto que tiene dentro. Eso se hace una sola vez. Segundo, busca: tu frase también se convierte en números, y el programa calcula qué imágenes quedan más cerca. Tercero, muestra primero las más parecidas, en una página web local.
+
+Hay tres modos. Solo imagen, para lo que se ve. Solo texto, para lo que está escrito en la captura. Y todo, que combina los dos.
+
+La idea matemática es esta. Cada cosa es un vector, o sea, una lista de números. Todos se ajustan para medir uno, usando Pitágoras. Luego se multiplican posición por posición y se suman. Si el resultado está cerca de uno, se parecen. Si está cerca de cero, no tienen que ver. El modelo aprendió con millones de fotos con su frase: acercar las que van juntas y alejar las que no.
+
+¿Qué aprendiste? Que la inteligencia artificial puede comparar significados. Que no hizo falta entrenar nada, porque usamos un modelo ya hecho. Que ningún modelo lo hace todo, y por eso sumamos la lectura de texto. Y que hay que probar con datos reales.
+
+Y un cuidado: el texto de tus capturas quedó guardado sin cifrar en la carpeta datos. No la compartas.

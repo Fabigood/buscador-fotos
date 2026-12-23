@@ -1,0 +1,5 @@
+.venv/
+datos/
+voces/
+__pycache__/
+*.wav
