@@ -5,13 +5,16 @@
 import json
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from buscador import buscar, cargar, indexar
+from buscador import buscar, cargar, crear_servidor, indexar
 from texto import coincidencia, leer, ocr_windows
 
 COLORES = {"rojo": (255, 0, 0), "verde": (0, 255, 0), "azul": (0, 0, 255)}
@@ -77,6 +80,50 @@ class PruebaBuscador(unittest.TestCase):
 
     def test_indice_vacio(self):
         self.assertEqual(buscar("azul", ClipFalso(), {}), [])
+
+
+class PruebaWeb(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        buena, danada, gigante = (Path(tmp.name) / n for n in ("buena.png", "danada.png", "gigante.png"))
+        Image.new("RGB", (64, 64), "red").save(buena)
+        danada.write_bytes(buena.read_bytes()[:60])
+        Image.new("1", (20000, 20000)).save(gigante)  # 400 megapíxeles en pocos KB
+        indice = {str(r): ("1", np.array([1.0, 0, 0])) for r in (buena, danada, gigante)}
+        self.servidor = crear_servidor(ClipFalso(), 0, indice, {})
+        threading.Thread(target=self.servidor.serve_forever, daemon=True).start()
+        self.addCleanup(self.servidor.server_close)
+        self.addCleanup(self.servidor.shutdown)
+
+    def pedir(self, camino, **cabeceras):
+        url = f"http://127.0.0.1:{self.servidor.server_port}{camino}"
+        pedido = urllib.request.Request(url, headers={k.replace("_", "-"): v for k, v in cabeceras.items()})
+        abridor = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with abridor.open(pedido, timeout=20) as r:
+                return r.status, r.headers
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.headers
+
+    def test_uso_normal(self):
+        for camino in ("/", "/?q=rojo&m=todo", "/mini?i=0", "/foto?i=0"):
+            estado, cabeceras = self.pedir(camino, Sec_Fetch_Site="same-origin")
+            self.assertEqual(estado, 200, camino)
+            self.assertEqual(cabeceras["Cross-Origin-Resource-Policy"], "same-origin")
+            self.assertEqual(cabeceras["X-Content-Type-Options"], "nosniff")
+            self.assertIn("frame-ancestors 'none'", cabeceras["Content-Security-Policy"])
+
+    def test_otra_web_no_entra(self):
+        self.assertEqual(self.pedir("/foto?i=0", Sec_Fetch_Site="cross-site")[0], 403)
+        self.assertEqual(self.pedir("/?q=rojo", Sec_Fetch_Site="cross-site")[0], 403)
+        self.assertEqual(self.pedir("/", Sec_Fetch_Site="cross-site")[0], 200)
+        self.assertEqual(self.pedir("/foto?i=0", Host="malo.example")[0], 403)
+
+    def test_foto_mala_da_404(self):
+        for i in ("1", "2", "-1", "99", "x"):
+            self.assertEqual(self.pedir(f"/mini?i={i}")[0], 404, i)
 
 
 if __name__ == "__main__":
