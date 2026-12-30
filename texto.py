@@ -17,7 +17,7 @@ def ocr_windows(rutas):
         lista = Path(tmp) / "rutas.txt"
         lista.write_text("\n".join(rutas), encoding="utf-8")
         r = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-File", str(GUION), "-Lista", str(lista)],
+            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", str(GUION), "-Lista", str(lista)],
             capture_output=True,
             encoding="utf-8",
         )

@@ -9,6 +9,7 @@ import html
 import io
 import mimetypes
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -41,13 +42,15 @@ class Clip:
 
     def __init__(self):
         self._modelos = {}
+        self._candado = threading.Lock()  # la web atiende en varios hilos
 
     def _modelo(self, nombre):
-        if nombre not in self._modelos:
-            from sentence_transformers import SentenceTransformer
+        with self._candado:
+            if nombre not in self._modelos:
+                from sentence_transformers import SentenceTransformer
 
-            self._modelos[nombre] = SentenceTransformer(nombre)
-        return self._modelos[nombre]
+                self._modelos[nombre] = SentenceTransformer(nombre)
+            return self._modelos[nombre]
 
     def imagenes(self, fotos):
         return self._modelo(MODELO_IMAGEN).encode(fotos, batch_size=LOTE, show_progress_bar=False)
@@ -163,9 +166,18 @@ p{{color:#aaa}}
 <p>{estado}</p><main>{fotos}</main></html>"""
 
 
-def servir(clip, puerto):
-    indice = cargar()
-    textos = cargar_textos(TEXTOS)
+# Las fotos son privadas: ninguna otra web puede incrustarlas ni meter esta página en un marco.
+CABECERAS = {
+    "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; "
+    "form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "private, no-store",
+}
+
+
+def crear_servidor(clip, puerto, indice, textos):
     rutas = list(indice)
     numero = {r: i for i, r in enumerate(rutas)}
 
@@ -174,8 +186,13 @@ def servir(clip, puerto):
             self.send_response(200)
             self.send_header("Content-Type", tipo)
             self.send_header("Content-Length", str(len(cuerpo)))
+            for nombre, valor in CABECERAS.items():
+                self.send_header(nombre, valor)
             self.end_headers()
-            self.wfile.write(cuerpo)
+            try:
+                self.wfile.write(cuerpo)
+            except ConnectionError:  # el navegador se fue antes de terminar
+                self.close_connection = True
 
         def do_GET(self):
             # Solo nombres locales: evita que otra web llegue a las fotos cambiando su DNS.
@@ -183,6 +200,9 @@ def servir(clip, puerto):
                 return self.send_error(403)
             url = urlparse(self.path)
             args = parse_qs(url.query)
+            # Otra web solo puede enlazar a la portada, no pedir fotos ni lanzar búsquedas.
+            if self.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site") and (url.path != "/" or url.query):
+                return self.send_error(403)
             if url.path == "/":
                 return self.pagina(args.get("q", [""])[0].strip(), args.get("m", ["todo"])[0])
             if url.path in ("/mini", "/foto"):
@@ -212,18 +232,25 @@ def servir(clip, puerto):
                     raise IndexError
                 ruta = Path(rutas[i])
                 if camino == "/foto" and ruta.suffix.lower() not in (".heic", ".heif"):
-                    return self.responder(ruta.read_bytes(), mimetypes.guess_type(ruta.name)[0] or "image/jpeg")
-                salida = io.BytesIO()
-                abrir(ruta, 440 if camino == "/mini" else 2400).save(salida, "JPEG", quality=85)
-            except (KeyError, ValueError, IndexError, OSError):
+                    cuerpo, tipo = ruta.read_bytes(), mimetypes.guess_type(ruta.name)[0] or "image/jpeg"
+                else:
+                    salida = io.BytesIO()
+                    abrir(ruta, 440 if camino == "/mini" else 2400).save(salida, "JPEG", quality=85)
+                    cuerpo, tipo = salida.getvalue(), "image/jpeg"
+            except Exception:  # número inválido, foto borrada, dañada o gigante
                 return self.send_error(404)
-            self.responder(salida.getvalue(), "image/jpeg")
+            self.responder(cuerpo, tipo)
 
         def log_message(self, *_):
             pass
 
+    return ThreadingHTTPServer(("127.0.0.1", puerto), Manejador)
+
+
+def servir(clip, puerto):
+    servidor = crear_servidor(clip, puerto, cargar(), cargar_textos(TEXTOS))
     print(f"Abre http://127.0.0.1:{puerto}  (Ctrl+C para salir)")
-    ThreadingHTTPServer(("127.0.0.1", puerto), Manejador).serve_forever()
+    servidor.serve_forever()
 
 
 def main():
